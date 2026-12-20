@@ -18,6 +18,18 @@ language: java
 jdk: oraclejdk8
 arch: arm64
 
+# Two jobs per connector: the full suite on all three connectors in a single job
+# exceeds what one Travis job can run in time. TEST_PART=catalina runs
+# org/apache/catalina/**, TEST_PART=rest runs every other test directory, so each
+# connector's two jobs together run the whole suite.
+env:
+  - TEST_NIO=true  TEST_NIO2=false TEST_APR=false TEST_PART=catalina
+  - TEST_NIO=true  TEST_NIO2=false TEST_APR=false TEST_PART=rest
+  - TEST_NIO=false TEST_NIO2=true  TEST_APR=false TEST_PART=catalina
+  - TEST_NIO=false TEST_NIO2=true  TEST_APR=false TEST_PART=rest
+  - TEST_NIO=false TEST_NIO2=false TEST_APR=true  TEST_PART=catalina
+  - TEST_NIO=false TEST_NIO2=false TEST_APR=true  TEST_PART=rest
+
 addons:
     apt:
       packages:
@@ -40,7 +52,7 @@ install:
     - wget -q $JDK_URL && tar xzf OpenJDK*.tar.gz
     - mv jdk8* jdk
     - export JAVA_HOME=`pwd`/jdk
-    - wget -q https://mirrors.netix.net/apache/ant/binaries/apache-ant-1.10.11-bin.tar.gz && tar xzf apache-ant-*-bin.tar.gz
+    - wget -q -c --tries=10 --waitretry=10 --retry-connrefused --timeout=60 https://archive.apache.org/dist/ant/binaries/apache-ant-1.10.11-bin.tar.gz && tar xzf apache-ant-*-bin.tar.gz
     - export ANT_HOME=`pwd`/apache-ant-1.10.11
     - export PATH="$JAVA_HOME/bin:$ANT_HOME/bin:$PATH"
     - java -version
@@ -54,7 +66,7 @@ install:
     - make
     - make install
     - export LD_LIBRARY_PATH="$LD_LIBRARY_PATH:$HOME/tmp/apr-build/lib"
-    - git clone -q https://github.com/apache/tomcat-native.git $HOME/tmp/tomcat-native
+    - git clone -q -b 1.2.31 https://github.com/apache/tomcat-native.git $HOME/tmp/tomcat-native
     - cd $HOME/tmp/tomcat-native/native
     - sh buildconf --with-apr=$HOME/tmp/apr
     - ./configure --with-apr=$HOME/tmp/apr --with-java-home=$JAVA_HOME --with-ssl=yes --prefix=$HOME/tmp/tomcat-native-build
@@ -68,6 +80,12 @@ install:
     - echo "test.excludePerformance=true" >> build.properties
     - echo "test.openssl.path=/dev/null/openssl" >> build.properties
     - echo "test.apr.loc=$HOME/tmp/tomcat-native-build/lib" >> build.properties
+    - echo "execute.test.nio=$TEST_NIO" >> build.properties
+    - echo "execute.test.nio2=$TEST_NIO2" >> build.properties
+    - echo "execute.test.apr=$TEST_APR" >> build.properties
+    - if test "X$TEST_PART" = "Xcatalina"; then echo "test.name=org/apache/catalina/**/Test*.java" >> build.properties; fi
+    - if test "X$TEST_PART" = "Xrest"; then echo "test.exclude=org/apache/catalina/**" >> build.properties; fi
+    - bash ./.travis/makeTestCerts.sh
 
 
 script:
