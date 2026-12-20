@@ -185,6 +185,9 @@ public class JNDIRealm extends RealmBase {
 
     // ----------------------------------------------------- Instance Variables
 
+    private static final String AUTHENTICATION_NAME_GSSAPI = "GSSAPI";
+
+
     /**
      *  The type of authentication to use
      */
@@ -1919,11 +1922,16 @@ public class JNDIRealm extends RealmBase {
             containerLog.trace("  validating credentials by binding as the user");
         }
 
-        userCredentialsAdd(context, dn, credentials);
-
-        // Elicit an LDAP bind operation
         boolean validated = false;
+        Hashtable<?, ?> preservedEnvironment = context.getEnvironment();
+
+        // Elicit an LDAP bind operation using the provided user credentials
         try {
+            userCredentialsAdd(context, dn, credentials);
+            // Need to make sure GSSAPI SASL authentication is not used if configured
+            if (AUTHENTICATION_NAME_GSSAPI.equals(preservedEnvironment.get(Context.SECURITY_AUTHENTICATION))) {
+                context.removeFromEnvironment(Context.SECURITY_AUTHENTICATION);
+            }
             if (containerLog.isTraceEnabled()) {
                 containerLog.trace("  binding as "  + dn);
             }
@@ -1934,9 +1942,11 @@ public class JNDIRealm extends RealmBase {
             if (containerLog.isTraceEnabled()) {
                 containerLog.trace("  bind attempt failed");
             }
+        } finally {
+            // Restore GSSAPI SASL if previously configured
+            restoreEnvironmentParameter(context, Context.SECURITY_AUTHENTICATION, preservedEnvironment);
+            userCredentialsRemove(context);
         }
-
-        userCredentialsRemove(context);
 
         return validated;
     }
@@ -2495,7 +2505,7 @@ public class JNDIRealm extends RealmBase {
                 // Preserve the current context environment parameters
                 preservedEnvironment = context.getEnvironment();
                 // Set up context
-                context.addToEnvironment(Context.SECURITY_AUTHENTICATION, "GSSAPI");
+                context.addToEnvironment(Context.SECURITY_AUTHENTICATION, AUTHENTICATION_NAME_GSSAPI);
                 context.addToEnvironment("javax.security.sasl.server.authentication", "true");
                 context.addToEnvironment("javax.security.sasl.qop", spnegoDelegationQop);
                 // Note: Subject already set in SPNEGO authenticator so no need
