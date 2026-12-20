@@ -17,6 +17,7 @@
 package org.apache.coyote.http2;
 
 import java.io.IOException;
+import java.net.SocketTimeoutException;
 import java.nio.ByteBuffer;
 import java.util.ArrayList;
 import java.util.List;
@@ -64,6 +65,54 @@ public class TestHttp2Limits extends Http2TestBase {
                 Assert.fail("Unexpected output: " + output.getTrace());
             }
             Thread.sleep(100);
+        }
+
+        // Test failed
+        Assert.fail("Connection not closed down");
+    }
+
+
+    @Test
+    public void testResetOverheadLimits() throws Exception {
+        // HTTP/2 rapid reset. Opening a stream and then immediately resetting
+        // it has to be treated as overhead else a client can trigger an
+        // unlimited amount of request processing without ever exceeding the
+        // maximum number of concurrent streams.
+        http2Connect();
+        String errMsg = sm.getString("upgradeHandler.tooMuchOverhead", "\\p{XDigit}++").replace("[", "\\[");
+        String overHeadMsgRegx = "0-Goaway-\\[\\d++]-\\[11]-\\[" + errMsg + "]";
+
+        for (int i = 0; i < 20; i++) {
+            int streamId = 3 + i * 2;
+            try {
+                // Start a request (no end of stream so the stream remains
+                // open) and then cancel it straight away
+                sendSimplePostRequest(streamId, null, false);
+                sendRst(streamId, Http2Error.CANCEL.getCode());
+                // Use a ping to determine when the server has processed all
+                // the frames sent so far
+                sendPing();
+                String trace;
+                do {
+                    parser.readFrame(true);
+                    trace = output.getTrace();
+                } while (!trace.contains("0-Goaway-") && !trace.contains("0-Ping-Ack-"));
+                if (trace.contains("0-Goaway-")) {
+                    String goaway = trace.substring(trace.indexOf("0-Goaway-"));
+                    Assert.assertTrue(goaway, goaway.matches(overHeadMsgRegx));
+                    // Test passed
+                    return;
+                }
+                // Ping ACK received. Connection still open. Test continues.
+                output.clearTrace();
+            } catch (SocketTimeoutException ste) {
+                // The server never responded - this is a failure
+                throw ste;
+            } catch (IOException ioe) {
+                // Server closed connection before client has a chance to read
+                // the Goaway frame. Treat this as a pass.
+                return;
+            }
         }
 
         // Test failed
