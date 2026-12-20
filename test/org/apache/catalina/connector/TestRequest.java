@@ -29,6 +29,8 @@ import java.nio.charset.StandardCharsets;
 import java.nio.charset.UnsupportedCharsetException;
 import java.util.ArrayList;
 import java.util.Arrays;
+import java.util.Collection;
+import java.util.Collections;
 import java.util.Enumeration;
 import java.util.HashMap;
 import java.util.List;
@@ -40,6 +42,7 @@ import javax.servlet.ServletException;
 import javax.servlet.http.HttpServlet;
 import javax.servlet.http.HttpServletRequest;
 import javax.servlet.http.HttpServletResponse;
+import javax.servlet.http.Part;
 
 import org.junit.Assert;
 import org.junit.Ignore;
@@ -985,6 +988,80 @@ public class TestRequest extends TomcatBaseTest {
                 throws ServletException, IOException {
             // Container will handle any errors
             req.getReader();
+        }
+    }
+
+
+    @Test
+    public void testRecycleWithPartDeleteFailure() {
+        // A failure to delete a part must not prevent the remainder of the
+        // request from being recycled else request data may leak into the
+        // next request processed with this Request object.
+        Request request = new Request(null);
+        request.setCoyoteRequest(new org.apache.coyote.Request());
+
+        List<Part> parts = new ArrayList<>();
+        parts.add(new DeleteFailurePart());
+        request.parts = parts;
+        request.setNote("org.apache.catalina.test.note", "previous-request-data");
+
+        request.recycle();
+
+        Assert.assertNull(request.parts);
+        Assert.assertNull(request.getNote("org.apache.catalina.test.note"));
+    }
+
+
+    private static class DeleteFailurePart implements Part {
+
+        @Override
+        public InputStream getInputStream() throws IOException {
+            return null;
+        }
+
+        @Override
+        public String getContentType() {
+            return null;
+        }
+
+        @Override
+        public String getName() {
+            return "part";
+        }
+
+        @Override
+        public String getSubmittedFileName() {
+            return null;
+        }
+
+        @Override
+        public long getSize() {
+            return 0;
+        }
+
+        @Override
+        public void write(String fileName) throws IOException {
+            // NO-OP
+        }
+
+        @Override
+        public void delete() throws IOException {
+            throw new IllegalStateException("Simulated part delete failure");
+        }
+
+        @Override
+        public String getHeader(String name) {
+            return null;
+        }
+
+        @Override
+        public Collection<String> getHeaders(String name) {
+            return Collections.emptyList();
+        }
+
+        @Override
+        public Collection<String> getHeaderNames() {
+            return Collections.emptyList();
         }
     }
 }

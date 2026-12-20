@@ -31,8 +31,10 @@ import org.junit.Assert;
 import org.junit.Test;
 
 import org.apache.catalina.Context;
+import org.apache.catalina.session.StandardSession;
 import org.apache.catalina.startup.Tomcat;
 import org.apache.catalina.startup.TomcatBaseTest;
+import org.apache.tomcat.unittest.TesterRequest;
 import org.apache.tomcat.util.ExceptionUtils;
 import org.apache.tomcat.util.buf.ByteChunk;
 
@@ -352,6 +354,36 @@ public class TestApplicationHttpRequest extends TomcatBaseTest {
             } else {
                 pw.print("OK");
             }
+        }
+    }
+
+
+    @Test
+    public void testRecycleWithSessionEndAccessFailure() {
+        // A failure ending access to the session must not prevent the
+        // request wrapper from being recycled.
+        TesterRequest request = new TesterRequest();
+        request.setCoyoteRequest(new org.apache.coyote.Request());
+
+        ApplicationHttpRequest wrapper = new ApplicationHttpRequest(request, request.getContext(), false);
+        wrapper.session = new EndAccessFailureSession();
+
+        // Must not throw
+        wrapper.recycle();
+    }
+
+
+    private static class EndAccessFailureSession extends StandardSession {
+
+        private static final long serialVersionUID = 1L;
+
+        EndAccessFailureSession() {
+            super(null);
+        }
+
+        @Override
+        public void endAccess() {
+            throw new IllegalStateException("Simulated session end access failure");
         }
     }
 }

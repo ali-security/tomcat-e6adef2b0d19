@@ -16,7 +16,12 @@
  */
 package org.apache.tomcat.util.buf;
 
+import java.nio.ByteBuffer;
+import java.nio.CharBuffer;
 import java.nio.charset.Charset;
+import java.nio.charset.CharsetDecoder;
+import java.nio.charset.CharsetEncoder;
+import java.nio.charset.CoderResult;
 import java.nio.charset.MalformedInputException;
 import java.nio.charset.StandardCharsets;
 import java.util.Locale;
@@ -139,5 +144,74 @@ public class TestB2CConverter {
             e = mie;
         }
         Assert.assertNotNull(e);
+    }
+
+    @Test
+    public void testRecycleWithDecoderResetFailure() throws Exception {
+        // A failure to reset the decoder must not prevent the remainder of the
+        // converter (e.g. any leftover bytes) from being recycled else data
+        // may leak from one request to the next.
+        B2CConverter conv = new B2CConverter(new DecoderResetFailureCharset());
+
+        ByteChunk bc = new ByteChunk();
+        CharChunk cc = new CharChunk(32);
+
+        // Incomplete multi-byte sequence leaves a leftover byte
+        bc.append(UTF8_PARTIAL, 0, UTF8_PARTIAL.length);
+        conv.convert(bc, cc, false);
+        Assert.assertEquals(0, cc.getLength());
+
+        bc.recycle();
+        cc.recycle();
+        conv.recycle();
+
+        // The leftover byte from the previous use must have been discarded
+        byte[] next = "ABC".getBytes(StandardCharsets.US_ASCII);
+        bc.append(next, 0, next.length);
+        conv.convert(bc, cc, true);
+        Assert.assertEquals("ABC", cc.toString());
+    }
+
+
+    private static class DecoderResetFailureCharset extends Charset {
+
+        DecoderResetFailureCharset() {
+            super("X-Tomcat-Test-Decoder-Reset-Failure", null);
+        }
+
+        @Override
+        public boolean contains(Charset cs) {
+            return StandardCharsets.UTF_8.contains(cs);
+        }
+
+        @Override
+        public CharsetDecoder newDecoder() {
+            return new DecoderResetFailureDecoder(this);
+        }
+
+        @Override
+        public CharsetEncoder newEncoder() {
+            return StandardCharsets.UTF_8.newEncoder();
+        }
+    }
+
+
+    private static class DecoderResetFailureDecoder extends CharsetDecoder {
+
+        private final CharsetDecoder delegate = StandardCharsets.UTF_8.newDecoder();
+
+        DecoderResetFailureDecoder(Charset cs) {
+            super(cs, 1.0f, 1.0f);
+        }
+
+        @Override
+        protected CoderResult decodeLoop(ByteBuffer in, CharBuffer out) {
+            return delegate.decode(in, out, false);
+        }
+
+        @Override
+        protected void implReset() {
+            throw new IllegalStateException("Simulated decoder reset failure");
+        }
     }
 }
