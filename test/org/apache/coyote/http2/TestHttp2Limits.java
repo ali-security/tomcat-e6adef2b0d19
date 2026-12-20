@@ -238,6 +238,46 @@ public class TestHttp2Limits extends Http2TestBase {
     }
 
 
+    @Test
+    public void testHeaderLimits1x12kThenConnectionTimeout() throws Exception {
+        // A stream that is reset because the headers exceed the limits must
+        // not be mis-counted as an active stream. If it is, the connection
+        // uses an infinite timeout and is never closed once it is idle.
+        List<String[]> customHeaders = new ArrayList<>();
+        StringBuilder headerValue = new StringBuilder(12 * 1024);
+        // Does not need to be secure
+        Random r = new Random();
+        for (int i = 0; i < 12 * 1024; i++) {
+            // Random lower case characters
+            headerValue.append((char) ('a' + r.nextInt(26)));
+        }
+        customHeaders.add(new String[] { "X-TomcatTest", headerValue.toString() });
+
+        // Reduce the keep-alive timeout so the test completes sooner
+        enableHttp2(200, false, 10000, 10000, 5000, 5000, 5000);
+        configureAndStartWebApplication();
+        openClientConnection();
+        doHttpUpgrade();
+        sendClientPreface();
+        validateHttp2InitialResponse();
+
+        byte[] frameHeader = new byte[9];
+        ByteBuffer headersPayload = ByteBuffer.allocate(200 + (int) (headerValue.length() * 1.2));
+        populateHeadersPayload(headersPayload, customHeaders, "/simple");
+        populateFrameHeader(frameHeader, 0, headersPayload.limit(), headersPayload.limit(), 3);
+        writeFrame(frameHeader, headersPayload);
+
+        // Expect a stream reset
+        parser.readFrame(true);
+        Assert.assertEquals("3-RST-[11]\n", output.getTrace());
+        output.clearTrace();
+
+        // No streams are active so the connection should be closed once the
+        // keep-alive timeout expires - should receive GoAway frame
+        handleGoAwayResponse(1, Http2Error.NO_ERROR);
+    }
+
+
     private void doTestHeaderLimits(int headerCount, int headerSize, FailureMode failMode)
             throws Exception {
         doTestHeaderLimits(headerCount, headerSize, -1, failMode);
